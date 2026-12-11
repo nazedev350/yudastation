@@ -9,8 +9,11 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
-<!-- Ganti nilai ini jika backend API di-host terpisah dari frontend -->
-<script>window.YUDASTATION_API_BASE = window.YUDASTATION_API_BASE || '/api';</script>
+<!--
+  Frontend ini di-host di Vercel, backend API di-host terpisah di Fly.io.
+  Ganti URL di bawah dengan domain Fly.io kamu, contoh: https://yudastation.fly.dev/api
+-->
+<script>window.YUDASTATION_API_BASE = window.YUDASTATION_API_BASE || 'https://yudastation.fly.dev/api';</script>
 </head>
 <body>
 <div class="bg-field"></div>
