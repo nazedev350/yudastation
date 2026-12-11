@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>YudaStation</title>
+<meta name="description" content="YudaStation - platform streaming anime & video dengan tampilan dark neo-purple glassmorphism.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<!-- Ganti nilai ini jika backend API di-host terpisah dari frontend -->
+<script>window.YUDASTATION_API_BASE = window.YUDASTATION_API_BASE || '/api';</script>
+</head>
+<body>
+<div class="bg-field"></div>
+
+<div class="nav-wrap">
+  <nav>
+    <a href="#/" class="brand"><span class="brand-dot"></span>Yuda<span class="sub">Station</span></a>
+    <div class="nav-links">
+      <a href="#/" class="nav-link" data-path="/">Home</a>
+      <a href="#/search?type=video" class="nav-link" data-path="/search">Search</a>
+    </div>
+    <form id="search-form" class="search-form">
+      <input id="search-input" type="search" placeholder="Cari video, anime, atau creator..." autocomplete="off">
+      <button type="submit" aria-label="Cari">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      </button>
+    </form>
+    <button id="nav-toggle" class="nav-toggle" aria-label="Menu">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+  </nav>
+</div>
+
+<main id="app">
+  <div class="state-box"><div class="spinner"></div><p>Memuat YudaStation...</p></div>
+</main>
+
+<footer>
+  <a href="#/" class="brand"><span class="brand-dot"></span>Yuda<span class="sub">Station</span></a>
+  <p>Dibuat untuk eksplorasi &amp; pembelajaran pribadi. Semua konten video berasal dari penyedia pihak ketiga yang diakses melalui API publik.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
