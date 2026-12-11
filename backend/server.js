@@ -131,38 +131,86 @@ app.get('/api/user/:mid', wrap(async (req) => user(req.params.mid)))
 app.get('/api/season/:seasonId', wrap(async (req) => season(req.params.seasonId)))
 app.get('/api/episodes/:seasonId', wrap(async (req) => episodes(req.params.seasonId)))
 
-// ----- Proxy stream (opsional: supaya video bisa diputar tanpa masalah referer/CORS di browser) -----
+const UPSTREAM_HEADERS = {
+  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  referer: 'https://www.bilibili.tv/',
+  'accept-language': 'en-US,en;q=0.9'
+}
+
+// ----- Proxy gambar (cover/avatar) -----
+// CDN Bilibili (pic.bstarstatic.com dkk) memblokir request tanpa referer bilibili.tv (hotlink protection),
+// jadi gambar di-fetch di server (yang punya referer benar) lalu diteruskan sebagai buffer biasa.
+// Dibuat simpel (bukan stream manual) supaya kompatibel dengan platform serverless seperti Vercel.
 app.get('/api/proxy', async (req, res) => {
   const { url } = req.query
-  if (!url) return res.status(400).json({ ok: false, error: { message: 'url is required' } })
+  if (!url || typeof url !== 'string') {
+    return res.status(400).json({ ok: false, error: { message: 'url is required' } })
+  }
+  let target
   try {
-    const upstream = await fetch(url, {
-      headers: {
-        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        referer: 'https://www.bilibili.tv/',
-        range: req.headers.range || ''
-      }
-    })
+    target = new URL(url)
+  } catch {
+    return res.status(400).json({ ok: false, error: { message: 'url tidak valid' } })
+  }
+  // Batasi hanya ke domain Bilibili untuk mencegah proxy disalahgunakan jadi open proxy
+  const allowedHosts = /(^|\.)bstarstatic\.com$|(^|\.)bilibili\.tv$|(^|\.)biliintl\.com$|(^|\.)akamaized\.net$|(^|\.)hdslb\.com$/i
+  if (!allowedHosts.test(target.hostname)) {
+    return res.status(403).json({ ok: false, error: { message: 'host tidak diizinkan' } })
+  }
+  try {
+    const upstream = await fetch(target, { headers: UPSTREAM_HEADERS })
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ ok: false, error: { message: `upstream HTTP ${upstream.status}` } })
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer())
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/octet-stream')
+    res.setHeader('Cache-Control', 'public, max-age=86400')
+    res.status(200).send(buf)
+  } catch (err) {
+    res.status(502).json({ ok: false, error: { message: err.message } })
+  }
+})
+
+// ----- Proxy stream video/audio (DASH) -----
+// Mendukung Range header supaya seeking video jalan. Dipakai sebagai sumber <video> alternatif
+// kalau URL CDN langsung gagal diputar karena referer check di browser.
+app.get('/api/stream', async (req, res) => {
+  const { url } = req.query
+  if (!url || typeof url !== 'string') {
+    return res.status(400).json({ ok: false, error: { message: 'url is required' } })
+  }
+  let target
+  try {
+    target = new URL(url)
+  } catch {
+    return res.status(400).json({ ok: false, error: { message: 'url tidak valid' } })
+  }
+  const allowedHosts = /(^|\.)bstarstatic\.com$|(^|\.)bilibili\.tv$|(^|\.)biliintl\.com$|(^|\.)akamaized\.net$|(^|\.)hdslb\.com$/i
+  if (!allowedHosts.test(target.hostname)) {
+    return res.status(403).json({ ok: false, error: { message: 'host tidak diizinkan' } })
+  }
+  try {
+    const headers = { ...UPSTREAM_HEADERS }
+    if (req.headers.range) headers.range = req.headers.range
+    const upstream = await fetch(target, { headers })
     res.status(upstream.status)
-    upstream.headers.forEach((value, key) => {
+    for (const [key, value] of upstream.headers.entries()) {
       if (!['content-encoding', 'transfer-encoding', 'connection'].includes(key.toLowerCase())) {
         res.setHeader(key, value)
       }
-    })
-    if (upstream.body) {
-      const reader = upstream.body.getReader()
-      const pump = async () => {
-        const { done, value } = await reader.read()
-        if (done) return res.end()
-        res.write(Buffer.from(value))
-        return pump()
-      }
-      await pump()
-    } else {
-      res.end()
     }
+    if (!upstream.body) return res.end()
+    const reader = upstream.body.getReader()
+    const pump = async () => {
+      const { done, value } = await reader.read()
+      if (done) return res.end()
+      res.write(Buffer.from(value))
+      return pump()
+    }
+    await pump()
   } catch (err) {
-    res.status(502).json({ ok: false, error: { message: err.message } })
+    if (!res.headersSent) res.status(502).json({ ok: false, error: { message: err.message } })
+    else res.end()
   }
 })
 

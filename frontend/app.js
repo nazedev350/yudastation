@@ -31,6 +31,31 @@ async function api(path) {
   return json.data
 }
 
+// Gambar cover/avatar dari CDN Bilibili sering memblokir hotlink (butuh referer bilibili.tv),
+// jadi dialihkan lewat proxy backend supaya header referer-nya benar.
+function imgSrc(url) {
+  if (!url) return ''
+  return `${API_BASE}/proxy?url=${encodeURIComponent(url)}`
+}
+
+// URL CDN video/audio kadang juga menolak request langsung dari browser (butuh referer),
+// jadi dialihkan lewat endpoint stream backend yang mendukung Range header (untuk seeking).
+function streamSrc(url) {
+  if (!url) return ''
+  return `${API_BASE}/stream?url=${encodeURIComponent(url)}`
+}
+
+// Terjemahkan kode error umum dari bilibili.mjs ke pesan yang lebih jelas untuk pengguna
+function friendlyError(err) {
+  const code = err?.code
+  if (code === 10015001 || /地区受限|region/i.test(err?.message || '')) {
+    return 'Video ini dibatasi untuk wilayah tempat server kamu berada (pembatasan hak siar dari penyedia konten). Coba video lain, atau host backend di region yang didukung.'
+  }
+  if (code === -404) return 'Video tidak ditemukan atau sudah dihapus.'
+  if (code === 'network_error') return 'Gagal terhubung ke server sumber video. Coba lagi beberapa saat.'
+  return err?.message || 'Terjadi kesalahan'
+}
+
 function stateLoading(label = 'Memuat...') {
   return `<div class="state-box"><div class="spinner"></div><p>${escapeHtml(label)}</p></div>`
 }
@@ -61,7 +86,7 @@ function cardHtml(item) {
   return `
   <a class="card ${isVideo ? 'video-card' : ''}" href="${link}">
     <div class="card-thumb">
-      <img loading="lazy" src="${escapeHtml(item.cover || '')}" alt="${escapeHtml(item.title || '')}" onerror="this.style.opacity=0">
+      <img loading="lazy" src="${imgSrc(item.cover)}" alt="${escapeHtml(item.title || '')}" onerror="this.style.opacity=0">
       ${item.duration ? `<span class="duration">${escapeHtml(item.duration)}</span>` : ''}
     </div>
     <div class="card-body">
@@ -128,7 +153,7 @@ async function renderHome() {
     renderRow('#top-slot', data.top)
     renderTimeline('#timeline-slot', data.timeline)
   } catch (err) {
-    el('#trending-slot').innerHTML = stateError(err.message, renderHome)
+    el('#trending-slot').innerHTML = stateError(friendlyError(err), renderHome)
     el('#top-slot').innerHTML = ''
     el('#timeline-slot').innerHTML = ''
   }
@@ -142,7 +167,7 @@ function renderHeroFromList(list) {
   const link = pick.aid ? `#/watch?aid=${encodeURIComponent(pick.aid)}` : (pick.seasonId ? `#/season?id=${encodeURIComponent(pick.seasonId)}` : '#')
   slot.innerHTML = `
     <div class="hero">
-      <img class="hero-bg" src="${escapeHtml(pick.cover)}" alt="">
+      <img class="hero-bg" src="${imgSrc(pick.cover)}" alt="">
       <div class="hero-overlay"></div>
       <div class="hero-content">
         <span class="hero-tag">🔥 Sedang Trending</span>
@@ -228,7 +253,7 @@ async function renderSearch(params) {
       window.location.hash = `#/search?q=${encodeURIComponent(q)}&type=${type}&page=${page - 1}`
     })
   } catch (err) {
-    el('#search-slot').innerHTML = stateError(err.message, () => renderSearch(params))
+    el('#search-slot').innerHTML = stateError(friendlyError(err), () => renderSearch(params))
   }
 }
 
@@ -240,7 +265,7 @@ function resultItemHtml(item) {
       : '#'
   return `
   <a class="result-item" href="${link}">
-    <div class="thumb"><img loading="lazy" src="${escapeHtml(item.cover || '')}" alt="" onerror="this.style.opacity=0"></div>
+    <div class="thumb"><img loading="lazy" src="${imgSrc(item.cover)}" alt="" onerror="this.style.opacity=0"></div>
     <div class="info">
       <h3>${escapeHtml(item.title || 'Tanpa judul')}</h3>
       <div class="meta">${escapeHtml(item.view || '')} ${item.duration ? '• ' + escapeHtml(item.duration) : ''}</div>
@@ -253,7 +278,7 @@ function creatorCardHtml(item) {
   return `
   <a class="card" href="#/search?q=${encodeURIComponent(item.name || '')}&type=video">
     <div class="card-thumb" style="aspect-ratio:1/1;">
-      <img loading="lazy" src="${escapeHtml(item.avatar || '')}" alt="" onerror="this.style.opacity=0">
+      <img loading="lazy" src="${imgSrc(item.avatar)}" alt="" onerror="this.style.opacity=0">
     </div>
     <div class="card-body">
       <div class="card-title">${escapeHtml(item.name || '')}</div>
@@ -313,7 +338,7 @@ async function renderWatch(params) {
       el('#related-slot').innerHTML = stateEmpty('—')
     }
   } catch (err) {
-    el('#player-slot').innerHTML = stateError('Gagal memuat stream: ' + err.message, () => renderWatch(params))
+    el('#player-slot').innerHTML = stateError(friendlyError(err), () => renderWatch(params))
   }
 }
 
@@ -324,7 +349,12 @@ function renderPlayer(playData) {
     slot.innerHTML = stateError('Tidak ada sumber video yang tersedia untuk kualitas ini.')
     return
   }
-  slot.innerHTML = `<video id="main-video" controls autoplay playsinline src="${escapeHtml(src)}"></video>`
+  slot.innerHTML = `<video id="main-video" controls autoplay playsinline src="${escapeHtml(streamSrc(src))}"></video>`
+
+  const video = el('#main-video')
+  video.addEventListener('error', () => {
+    slot.innerHTML = stateError('Browser gagal memutar stream video ini (bisa karena pembatasan wilayah atau URL kedaluwarsa).', () => renderWatch(parseHash().params))
+  })
 
   const qSlot = el('#quality-slot')
   const qualities = (playData.videos || []).filter(v => v.url)
@@ -334,11 +364,11 @@ function renderPlayer(playData) {
     `).join('')
     elAll('.chip', qSlot).forEach(btn => {
       btn.addEventListener('click', () => {
-        const video = el('#main-video')
-        const t = video ? video.currentTime : 0
-        video.src = btn.dataset.url
-        video.currentTime = t
-        video.play()
+        const vid = el('#main-video')
+        const t = vid ? vid.currentTime : 0
+        vid.src = streamSrc(btn.dataset.url)
+        vid.currentTime = t
+        vid.play()
         elAll('.chip', qSlot).forEach(b => b.classList.remove('active'))
         btn.classList.add('active')
       })
@@ -356,7 +386,7 @@ function renderVideoMeta(v) {
     </div>
     ${v.uploader?.name ? `
     <div class="uploader-row">
-      <img src="${escapeHtml(v.uploader.avatar || '')}" alt="" onerror="this.style.opacity=0">
+      <img src="${imgSrc(v.uploader.avatar)}" alt="" onerror="this.style.opacity=0">
       <div>
         <div class="name">${escapeHtml(v.uploader.name)}</div>
         <div class="fans">${escapeHtml(v.stats?.followers || '')}</div>
@@ -373,7 +403,7 @@ function renderComments(c) {
     <div class="comment-list">
       ${c.replies.map(r => `
         <div class="comment-item">
-          <img src="${escapeHtml(r.member?.avatar || '')}" alt="" onerror="this.style.opacity=0">
+          <img src="${imgSrc(r.member?.avatar)}" alt="" onerror="this.style.opacity=0">
           <div>
             <div class="c-name">${escapeHtml(r.member?.name || 'Anonim')}</div>
             <div class="c-msg">${escapeHtml(r.message || '')}</div>
@@ -400,7 +430,7 @@ async function renderSeason(params) {
     const s = await api(`/season/${encodeURIComponent(seasonId)}`)
     el('#season-hero').innerHTML = `
       <div class="hero" style="min-height:260px;">
-        <img class="hero-bg" src="${escapeHtml(s.cover || '')}" alt="">
+        <img class="hero-bg" src="${imgSrc(s.cover)}" alt="">
         <div class="hero-overlay"></div>
         <div class="hero-content">
           <span class="hero-tag">${escapeHtml(s.payPolicy || 'Free')}</span>
@@ -410,7 +440,7 @@ async function renderSeason(params) {
       </div>
     `
   } catch (err) {
-    el('#season-hero').innerHTML = stateError(err.message)
+    el('#season-hero').innerHTML = stateError(friendlyError(err))
   }
 
   try {
@@ -431,7 +461,7 @@ async function renderSeason(params) {
       </div>
     `).join('')
   } catch (err) {
-    el('#episode-slot').innerHTML = stateError(err.message)
+    el('#episode-slot').innerHTML = stateError(friendlyError(err))
   }
 }
 
